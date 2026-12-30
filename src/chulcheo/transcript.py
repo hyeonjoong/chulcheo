@@ -69,6 +69,7 @@ class Seen:
     lines: tuple[int, int, int] | None = None  # first, last, total
     note: str = ""
     readable: bool = True
+    shared: bool = False  # one command printed this together with other sources
 
 
 @dataclass
@@ -402,6 +403,7 @@ def _split(command: str) -> list[list[str]]:
     """Commands of a shell line as word lists. An unreadable line gives nothing."""
     command = _no_heredocs(command)
     command = re.sub(r"[^\s;&|<>\"']{2000,}", "x", command)  # encoded data; shlex is slow on very long words
+    command = re.sub(r"(?<!\S)2>>?[ \t]?[^\s;&|<>()]+", " ", command)  # where error messages go says nothing about the text
     if len(command) > 100_000:
         return []
     try:
@@ -419,14 +421,29 @@ def _split(command: str) -> list[list[str]]:
     return [c for c in out if c]
 
 
+def _own_part(text: str, name: str) -> str:
+    """What one file gave to an output that names its files: "a.txt:line" of grep, "==> a.txt <==" of head and tail."""
+    lines = text.split("\n")
+    if own := [line[len(name) + 1 :] for line in lines if line.startswith(name + ":")]:
+        return "\n".join(own)
+    if (title := f"==> {name} <==") in lines:
+        rest = lines[lines.index(title) + 1 :]
+        return "\n".join(rest[: next((i for i, line in enumerate(rest) if re.fullmatch(r"==> .* <==", line)), len(rest))])
+    return ""
+
+
 def _shell(s: Session, command: str, text: str, failed: bool, where: str, at: int) -> None:
     cmds = _split(command)
     single = len(cmds) == 1
+    before = len(s.seen)
     for c in cmds:
         piped = c[0] == "|"
         c = c[1:] if piped else c
         while c and re.match(r"\w+=", c[0]):
             c = c[1:]
+        while len(c) > 1 and c[0] in ("sudo", "command", "time", "timeout"):
+            skip = 1 if c[0] != "timeout" else next((i + 1 for i, w in enumerate(c) if re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", w)), 1)
+            c = c[skip:]
         if not c:
             continue
         to = [c[i + 1] for i, w in enumerate(c[:-1]) if w in (">", ">>")]
@@ -436,10 +453,13 @@ def _shell(s: Session, command: str, text: str, failed: bool, where: str, at: in
                 _wrote(s, t, at)
         whole = single and not CUT.search(text)
         if prog in FETCHERS:
+            shown = any(re.fullmatch(r"-[a-zA-Z]*[oO]", a) and b == "-" for a, b in zip(c, c[1:], strict=False))  # wget -O -
             saved = (
                 bool(to)
-                or any(re.fullmatch(r"-[a-zA-Z]*[oOI]|--output|--head|--remote-name", w) for w in c)
+                or not shown
+                and any(re.fullmatch(r"-[a-zA-Z]*[oOI]|--output|--head|--remote-name", w) for w in c)
                 or prog == "wget"
+                and not shown
                 and "-O-" not in c
                 and "-qO-" not in c
             )
@@ -468,11 +488,14 @@ def _shell(s: Session, command: str, text: str, failed: bool, where: str, at: in
                     elif wall := no_page(text):
                         s.seen.append(Seen(keys, "failed", Text(""), "Bash", where, at, note=wall))
                     else:
-                        s.seen.append(Seen(keys, "opened", Text(text), "Bash", where, at, whole))
+                        s.seen.append(Seen(keys, "opened", Text(text), "Bash", where, at, whole, shared=True))
         elif prog in READERS and not to and not piped:
+            args = c[1:]
+            if prog in ("grep", "rg", "sed", "awk", "jq") and (pattern := next((i for i, w in enumerate(args) if not w.startswith("-")), None)) is not None:
+                del args[pattern]  # what to look for is not a file
             files = [
                 w
-                for w in c[1:]
+                for w in args
                 if not w.startswith("-")
                 and re.search(r"[\w)]\.\w{1,8}$", w)
                 and not re.search(r"\s", w.strip())
@@ -487,7 +510,14 @@ def _shell(s: Session, command: str, text: str, failed: bool, where: str, at: in
                         s.seen.append(Seen(keys, "failed", Text(""), "Bash", where, at, note=" ".join(text.split())[:120]))
                         continue
                 if text.strip() and not _self_written(s, keys):
-                    s.seen.append(Seen(keys, "opened", Text(text), "Bash", where, at, whole and prog in ("cat", "nl", "bat", "pdftotext", "type")))
+                    own = _own_part(text, w) if len(files) > 1 else ""
+                    s.seen.append(
+                        Seen(keys, "opened", Text(own or text), "Bash", where, at, whole and prog in ("cat", "nl", "bat", "pdftotext", "type"), shared=not own)
+                    )
+    printed = [x for x in s.seen[before:] if x.level == "opened"]
+    if len({x.keys for x in printed}) < 2:
+        for x in printed:
+            x.shared = False
     if not failed:
         _mentions(s, text, frozenset(k for x in s.seen if x.at == at for k in x.keys), "command output", where, at)
 

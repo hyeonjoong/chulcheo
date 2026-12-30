@@ -113,3 +113,36 @@ def test_number_states(claim, text, want):
 def test_doubtful_quotes(quote, text, doubt):
     found = find_quote(quote, Text(text))
     assert found and doubt in found.doubt and bool(doubt) is bool(found.doubt)
+
+
+BOTH = "The ferry carried 48,200 passengers in 2031, up from 39,750 in 2030."
+ROSE = "Passengers rose from 39,750 in 2030 to 48,200 in 2031."
+KOREAN = "승객은 2030년 39,750명에서 2031년 48,200명으로 늘었다."
+TABLE = "| year | loaves |\n|---|---|\n| 2030 | 5,120 |\n| 2031 | 6,300 |"
+
+
+@pytest.mark.parametrize(
+    "claim,text,want",
+    [
+        ("The ferry carried 48,200 passengers in 2031", BOTH, "found"),
+        ("The ferry carried 39,750 passengers in 2031", BOTH, "period"),
+        ("The ferry carried 39,750 passengers in 2030", BOTH, "found"),
+        ("Passengers were 48,200 in 2030, up from 39,750 in 2031", BOTH, "period"),
+        ("Passengers rose from 39,750 in 2030 to 48,200 in 2031", BOTH, "found"),
+        ("Passengers were 39,750 in 2031", ROSE, "period"),
+        ("Passengers were 48,200 in 2031", ROSE, "found"),
+        ("2031년 승객은 48,200명이었다", KOREAN, "found"),
+        ("2031년 승객은 39,750명이었다", KOREAN, "period"),
+        ("In 2031 it sold 6,300 loaves", TABLE, "found"),
+        ("In 2031 it sold 5,120 loaves", TABLE, "period"),
+        ("In June the shop sold 75 lamps", "In May the shop sold 75 lamps. In June it sold 20 lamps.", "period"),
+        ("In May the shop sold 75 lamps", "In May the shop sold 75 lamps. In June it sold 20 lamps.", "found"),
+        ("5월 전등은 75개 팔렸다", "전등은 5월 75개, 6월 20개 팔렸다.", "found"),
+        ("6월 전등은 75개 팔렸다", "전등은 5월 75개, 6월 20개 팔렸다.", "period"),
+        ("In 2031 the town had 640 trams", "In 2031, the town had 640 trams, the most since 2010.", "found"),
+        ("In 2031 delays were 12% lower", "Delays in 2031 were 12% lower than in 2030.", "found"),
+        ("The 2031 budget was 640 crowns", "The budget for 2031 was 640 crowns.", "found"),
+    ],
+)
+def test_year_and_month_of_a_number(claim, text, want):
+    assert state(claim, text) == want

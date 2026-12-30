@@ -13,7 +13,7 @@ from chulcheo import cli
 from chulcheo.check import check, claims_in, documents
 from chulcheo.hook import answer
 from chulcheo.online import look_up
-from chulcheo.transcript import SessionError, _split, locate, read
+from chulcheo.transcript import SessionError, Written, _split, locate, read
 
 URL = "https://harbor.example.org/boats"
 
@@ -27,7 +27,8 @@ def test_labelled_set(tmp_path):
     rows = run(tmp_path)
     wrong = [s for want, got, s in rows if want != got]
     assert len(rows) == len(CASES) == 40
-    # README explains these. Only one of them is given as words found.
+    # README explains these. None of them is given as words found.
+    assert "words found" not in [got for want, got, _ in rows if want != got]
     assert wrong == [
         "The API lists 23 boats (https://api.example.org/v1/boats).",
         "Delays rose by 12.4% after the new pier opened (ledger.txt).",
@@ -243,11 +244,10 @@ def test_hook_gives_up_silently_after_its_time_limit(tmp_path, monkeypatch, caps
 
 def test_reviewer_sets(capsys):
     assert compare(CASES_2) == (30, 0)
-    # A right number under the wrong month, and a page about error codes taken for an error page. README names both.
-    assert compare(LATER) == (18, 1)
+    # A page about error codes is taken for an error page. README names it.
+    assert compare(LATER) == (19, 0)
     assert [line.partition(":")[0] for line in capsys.readouterr().out.splitlines() if ": got" in line] == [
         "page about error codes",
-        "wrong month for a right number",
     ]
 
 
@@ -381,3 +381,46 @@ def test_example_report_is_current(capsys):
     assert cli.main(["check", os.path.join(here, "summary.md"), "--session", os.path.join(here, "session.jsonl")]) == 0
     with open(os.path.join(here, "output.txt"), encoding="utf-8") as f:
         assert capsys.readouterr().out == f.read()
+
+
+def test_one_command_that_prints_two_sources(tmp_path):
+    both = "The oven has 14 trays.\nThe shop has 22 chairs."
+    log = Log().user("x").tool("Bash", {"command": "cat a.txt b.txt"}, both).tool("Bash", {"command": f"curl -s {URL}; curl -s https://b.example.org/n"}, both)
+    log.say(f"The shop has 22 chairs (a.txt). The oven has 14 trays (https://b.example.org/n). The shop has 23 chairs ({URL}).")
+    got = findings(log, tmp_path)
+    assert [f.verdict for f in got] == ["cannot tell", "cannot tell", "not there"]
+    assert "printed several sources" in got[0].why
+
+
+def test_output_that_names_its_files_is_split(tmp_path):
+    log = Log().user("x").tool("Bash", {"command": "grep -n chairs a.txt b.txt"}, "a.txt:3:The shop has 21 chairs.\nb.txt:1:The shop has 22 chairs.")
+    log.tool("Bash", {"command": "head -5 c.txt d.txt"}, "==> c.txt <==\nThe oven has 14 trays.\n\n==> d.txt <==\nThe oven is old.")
+    log.say("The shop has 22 chairs (a.txt). The shop has 22 chairs (b.txt). The oven has 14 trays (c.txt). The oven has 14 trays (d.txt).")
+    assert [f.verdict for f in findings(log, tmp_path)] == ["not there", "words found", "words found", "not there"]
+
+
+@pytest.mark.parametrize(
+    "command,verdict",
+    [
+        ("cat a.txt 2>/dev/null", "words found"),
+        ("cat a.txt 2> errors.log | head -50", "words found"),
+        ("timeout 5 cat a.txt", "words found"),
+        ("curl -s URL 2>/dev/null", "words found"),
+        ("wget -q -O - URL", "words found"),
+        ("curl -s URL > /dev/null", "never opened"),
+        ("grep -n 'a.txt' b.txt", "never opened"),  # looked for, not opened
+    ],
+)
+def test_shell_commands(tmp_path, command, verdict):
+    source = URL if "URL" in command else "a.txt"
+    log = Log().user("x").tool("Bash", {"command": command.replace("URL", URL)}, "The shop has 22 chairs.").say(f"The shop has 22 chairs ({source}).")
+    assert [f.verdict for f in findings(log, tmp_path)] == [verdict]
+
+
+def test_korean_document_written_in_parts(tmp_path):
+    import unicodedata
+
+    log = Log().user("x").read("/w/a.txt", "\uc791\ub144 \uc2b9\uac1d\uc740 120\uba85\uc774\uc5c8\ub2e4.")
+    s = read(log.save(tmp_path / "s.jsonl"))
+    text = unicodedata.normalize("NFD", "\uc791\ub144 \uc2b9\uac1d\uc740 120\uba85\uc774\uc5c8\ub2e4 (a.txt).")
+    assert [f.verdict for f in check(s, Written("r.md", text, 10**6))] == ["words found"]

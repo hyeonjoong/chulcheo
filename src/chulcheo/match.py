@@ -35,6 +35,7 @@ class Text:
         self.raw = unicodedata.normalize("NFC", raw)
         self._squash: tuple[str, list[int]] | None = None
         self._numbers: list[Number] | None = None
+        self._periods: list[Period] | None = None
 
     @property
     def flat(self) -> tuple[str, list[int]]:
@@ -47,6 +48,12 @@ class Text:
         if self._numbers is None:
             self._numbers = numbers(self.raw, words=True)
         return self._numbers
+
+    @property
+    def periods(self) -> list[Period]:
+        if self._periods is None:
+            self._periods = periods(self.raw)
+        return self._periods
 
 
 def passage(text: str, a: int, b: int, around: int = 60) -> str:
@@ -246,7 +253,7 @@ def _same(want: Number, have: Number) -> int:
 
 @dataclass
 class NumberResult:
-    state: str  # found, rounded, direction, language, apart, other words, other unit, missing
+    state: str  # found, rounded, direction, period, language, apart, other words, other unit, missing
     missing: list[str]
     span: tuple[int, int] | None = None
 
@@ -329,6 +336,73 @@ def _belongs_to_other(words: set[str], h: Number, text: Text, start: int, stop: 
     return False
 
 
+class Period(NamedTuple):
+    start: int
+    end: int
+    kind: str  # year, month
+    names: frozenset[str]
+
+
+_Y = r"(?:1[89]|20)\d\d"
+_MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+_IN = r"(?<!than )\b(?i:in|during|until|for|by|of|on)\s(?i:early |late |mid-|the year |fiscal )?"
+YEAR = re.compile(
+    # "in 2000 boats" is a count; "in 2031 was" is a year
+    rf"(?:{_IN}|\b(?:{_MONTHS})\s)({_Y}(?:\s?(?:[-\u2013]|to|and|or)\s?{_Y})*)(?![\d%]|[.,/-]\d|\s(?!was|has|is|does)[a-z]+s\b|\s(?:people|men|women|children)\b)"
+    rf"|^\|?[ \t]*({_Y})[ \t]*[|\t:]|(?<!\d)({_Y})\ub144",
+    re.M,
+)
+MONTH = re.compile(rf"{_IN}(?:\d{{1,2}}\s)?({_MONTHS})\b|^\|?[ \t]*({_MONTHS})[ \t]*[|\t:]|(?<!\d)(\d{{1,2}})\uc6d4", re.M)
+
+
+def periods(text: str) -> list[Period]:
+    """Years and months that say when: "in 2031", "2031 |" at the start of a table row, and the Korean forms."""
+    out = [Period(m.start(), m.end(), "year", frozenset(re.findall(_Y, m[0]))) for m in YEAR.finditer(text)]
+    out += [Period(m.start(), m.end(), "month", frozenset({m[1] or m[2] or str(int(m[3]))})) for m in MONTH.finditer(text)]
+    return sorted(out)
+
+
+def _when(n: Number, text: Text, kind: str) -> frozenset[str]:
+    """The year or month a number belongs to, or nothing if that is not clear."""
+    start, stop = sentence(text.raw, n.start, n.end)
+    first = bisect_left(text.periods, start, key=lambda p: p.start)
+    near = [p for p in text.periods[first : first + 40] if p.start < stop]
+    inside = [p for p in near if p.kind == kind]
+    if len({p.names for p in inside}) > 1:
+        lo, hi = start, stop
+        for m in CLAUSE.finditer(text.raw, start, stop):
+            if any(p.end == m.start() and p.start - lo <= 5 for p in near):
+                continue  # "In 2031, 48,200 came": the comma does not part the two
+            if m.start() < n.start:
+                lo = m.start()
+            else:
+                hi = m.start()
+                break
+        inside = [p for p in inside if lo <= p.start < hi]
+    if len({p.names for p in inside}) > 1:  # "from 39,750 in 2030 to 48,200 in 2031"; in Korean the year comes first
+        korean = any(text.raw[p.end - 1] in "\ub144\uc6d4" for p in inside)
+        p = next((p for p in reversed(inside) if p.end <= n.start), None) if korean else next((p for p in inside if p.start >= n.end), None)
+        if p is None:
+            return frozenset()
+        a, b = (p.end, n.start) if korean else (n.end, p.start)
+        i = bisect_left(text.numbers, a, key=lambda x: x.start)
+        between = [x for x in text.numbers[i : i + 40] if x.start < b and not x.shown.isalpha() and not any(q.start <= x.start < q.end for q in near)]
+        inside = [] if between else [p]
+    return inside[0].names if inside else frozenset()
+
+
+def _another_time(claim: Text, want: list[Number], text: Text, have: list[Number]) -> bool:
+    """39,750 in 2031 is not 39,750 in 2030. Only when both sides say clearly when."""
+    for w, h in zip(want, have, strict=True):
+        if any(p.start <= w.start < p.end for p in claim.periods):
+            continue
+        for kind in ("year", "month"):
+            a = _when(w, claim, kind)
+            if a and (b := _when(h, text, kind)) and not a & b:
+                return True
+    return False
+
+
 def find_numbers(claim: str, want: list[Number], text: Text) -> NumberResult:
     """All numbers of a claim within NEAR characters of each other, in sentences that share half of its words.
 
@@ -353,8 +427,11 @@ def find_numbers(claim: str, want: list[Number], text: Text) -> NumberResult:
     doubt: NumberResult | None = None
     lo = 0
     count = [0] * len(want)
-    for _, b, i, _ in hits:
+    said = Text(claim)
+    last = [0] * len(want)
+    for a, b, i, _ in hits:
         count[i] += 1
+        last[i] = a
         while hits[lo][0] < b - NEAR or count[hits[lo][2]] > 1:
             count[hits[lo][2]] -= 1
             lo += 1
@@ -373,6 +450,8 @@ def find_numbers(claim: str, want: list[Number], text: Text) -> NumberResult:
                 state = "direction"
             elif len(want) == 1 and _belongs_to_other(words, at[span[0]], text, start, stop):
                 state = "other words"
+            elif said.periods and _another_time(said, want, text, [at[a] for a in last]):
+                state = "period"
             else:
                 return NumberResult("rounded" if 2 in best else "found", [], span)
         else:

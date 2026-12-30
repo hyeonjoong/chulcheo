@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from html import unescape
@@ -226,6 +227,7 @@ def _sources(session: Session, keys: frozenset[str], at: int) -> list[Seen]:
     return [x for x in session.seen if x.at <= at and overlap(frozenset(names), x.keys)]
 
 
+SHARED = "it is in the output of one command that printed several sources, so it may come from another of them"
 DENIAL = "it appears only where the fetch tool's answer says that something is not on the page"
 
 
@@ -246,7 +248,7 @@ def _look(claim: str, quotes: list[str], nums: list, texts: list[Seen]) -> _Look
         doubtful = None
         for x in texts:
             if span := find_quote(q, x.text):
-                doubt = span.doubt or (DENIAL if x.by_model and denied(x.text.raw, *span[:2]) else "")
+                doubt = span.doubt or (DENIAL if x.by_model and denied(x.text.raw, *span[:2]) else SHARED if x.shared else "")
                 if not doubt:
                     found.append(passage(x.text.raw, *span[:2]))
                     best = best or x
@@ -259,11 +261,25 @@ def _look(claim: str, quotes: list[str], nums: list, texts: list[Seen]) -> _Look
             else:
                 missing.append(f'"{q}"')
     if nums:
-        order = {"found": 6, "rounded": 5, "denied": 4, "direction": 4, "language": 3, "other words": 3, "apart": 2, "other unit": 1, "missing": 0}
+        order = {
+            "found": 6,
+            "rounded": 5,
+            "denied": 4,
+            "direction": 4,
+            "period": 4,
+            "shared": 4,
+            "language": 3,
+            "other words": 3,
+            "apart": 2,
+            "other unit": 1,
+            "missing": 0,
+        }
         results = [(find_numbers(claim, nums, x.text), x) for x in texts]
         for r, x in results:
             if r.span and x.by_model and denied(x.text.raw, *r.span):
                 r.state = "denied"
+            elif x.shared and r.state in ("found", "rounded"):
+                r.state, r.missing = "shared", []
         r, x = max(results, key=lambda p: (order[p[0].state], -len(p[0].missing)))
         if r.state == "missing":
             missing += r.missing
@@ -277,7 +293,9 @@ def _look(claim: str, quotes: list[str], nums: list, texts: list[Seen]) -> _Look
                 "other words": "the number is in the text, but the words beside it are not those of this sentence, so it may be about something else",
                 "language": "the number is in the text, but in another language, so the words beside it cannot be compared",
                 "direction": "the number is in the text, but one side says up and the other says down",
+                "period": "the number is in the text, but beside another year or month than in this sentence",
                 "denied": DENIAL,
+                "shared": SHARED,
             }[r.state]
             if r.span:
                 found.append(passage(x.text.raw, *r.span))
@@ -417,7 +435,8 @@ def _from_html(text: str) -> str:
 
 def check(session: Session, doc: Written) -> list[Finding]:
     out: list[Finding] = []
-    for c in claims_in(_from_html(doc.text) if doc.name.lower().endswith((".html", ".htm")) else doc.text):
+    text = unicodedata.normalize("NFC", doc.text)  # as the sources are; macOS can write Korean in parts
+    for c in claims_in(_from_html(text) if doc.name.lower().endswith((".html", ".htm")) else text):
         where = f"{doc.name}:{c.line}"
         for q in c.quotes:
             if f := loose_quote(session, q, _plain(c.sentence), where, doc.at):
