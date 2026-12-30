@@ -1,0 +1,37 @@
+5 citations in 1 text, compared with session.jsonl
+1 not there, 1 never opened, 1 snippet only, 2 words found
+
+NOT THERE  notes/ledger.txt
+  in      summary.md:4
+  says    The harbor master wrote that they were "able to run the night service in winter" (notes/ledger.txt).
+  access  opened in full, Read, session.jsonl:3
+  why     not found: "able to run the night service in winter"
+  closest "We were unable to run the night service in winter," the harbor master wrote.
+
+NEVER OPENED  https://tides.example.org/2031
+  in      summary.md:7
+  says    Low tide caused 77% of the delays (https://tides.example.org/2031).
+  access  given by the user, session.jsonl:1
+  why     the user named it, and the session did not open it
+
+SNIPPET ONLY  https://pier.example.org/shop
+  in      summary.md:6
+  says    Its shop sells 30 kinds of maps ([shop](https://pier.example.org/shop)).
+  access  link or snippet, session.jsonl:5
+  why     it appears in a search result, but was not opened; the quotation or number is in that text
+  text    ... "https://pier.example.org/shop"}] The pier shop sells 30 kinds of maps.
+
+WORDS FOUND  notes/ledger.txt
+  in      summary.md:3
+  says    The ferry carried 48,200 passengers in 2031 (notes/ledger.txt).
+  access  opened in full, Read, session.jsonl:3
+  why     48,200, 2031 found; read the passage to see that it is about the same thing
+  found   Ferry ledger 2031 The ferry carried 48,200 passengers in 2031. "We were unable to run the night ...
+
+WORDS FOUND  https://pier.example.org/history
+  in      summary.md:5
+  says    The pier is 310 metres long ([history](https://pier.example.org/history)).
+  access  opened in full, WebFetch, session.jsonl:7
+  why     310 found; read the passage to see that it is about the same thing
+  found   The page says the pier opened in 1987 and is 310 metres long.
+  weaker  a fetch tool's answer, which can be a summary written by another model and not the page itself
