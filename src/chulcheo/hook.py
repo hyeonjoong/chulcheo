@@ -50,6 +50,8 @@ def answer(event: dict) -> dict:
     if event.get("hook_event_name") != "Stop" or event.get("stop_hook_active"):
         return {}
     path = Path(str(event.get("transcript_path", ""))).expanduser()
+    if not path.is_file():
+        return {}  # nothing to compare with
     session = read(path, subagents=False)
     if not any(find(d.text, paths=False) for d in _texts(session, event)):
         return {}  # nothing cited, so the subagents' transcripts, which can be large, are not needed
@@ -81,6 +83,9 @@ def main() -> int:
         return min(r.returncode, 1) if r.returncode >= 0 else 0
     try:
         event = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):  # empty, broken or not UTF-8: nothing that the person could act on
+        return 0
+    try:
         out = answer(event if isinstance(event, dict) else {})
     except (SessionError, ValueError, OSError) as e:
         print(f"chulcheo did not check this answer: {e}", file=sys.stderr)

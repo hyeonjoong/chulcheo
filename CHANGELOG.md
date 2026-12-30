@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 (2026-12-30)
+
+- The Stop hook ended with an error message when its input was empty, broken or not UTF-8, or when the session file did not exist. It now lets the agent stop and says nothing.
+
 ## 0.1.1 (2026-12-30)
 
 - Wrong result: a right number with the wrong year or month got "words found" (39,750 in 2031, where the source gives it for 2030). It now gets "cannot tell" when both sides say clearly which year or month they mean, also in tables and in Korean.

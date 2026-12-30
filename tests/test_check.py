@@ -319,7 +319,9 @@ def test_hook_process_ignores_planted_modules(tmp_path):
         encoding="utf-8",
     )
     assert (r.returncode, json.loads(r.stdout)["decision"]) == (0, "block")
-    r = subprocess.run([sys.executable, "-P", "-m", "chulcheo", "hook"], input="not json", cwd=tmp_path, capture_output=True, encoding="utf-8")
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    r = subprocess.run([sys.executable, "-P", "-m", "chulcheo", "hook"], input=json.dumps(event(empty, "x")), cwd=tmp_path, capture_output=True, encoding="utf-8")
     assert (r.returncode, r.stdout) == (1, "")
     assert "did not check" in r.stderr
 
@@ -424,3 +426,18 @@ def test_korean_document_written_in_parts(tmp_path):
     s = read(log.save(tmp_path / "s.jsonl"))
     text = unicodedata.normalize("NFD", "\uc791\ub144 \uc2b9\uac1d\uc740 120\uba85\uc774\uc5c8\ub2e4 (a.txt).")
     assert [f.verdict for f in check(s, Written("r.md", text, 10**6))] == ["words found"]
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        b"",
+        b'{"hook_event_name": "Stop"',
+        b'{"cwd": "\xff\xfe"}',
+        b'{"hook_event_name": "Stop", "transcript_path": "nowhere.jsonl", "last_assistant_message": "See https://none.example.org/c."}',
+    ],
+    ids=["empty", "broken", "not UTF-8", "no transcript"],
+)
+def test_hook_says_nothing_when_there_is_nothing_to_check(tmp_path, given):
+    r = subprocess.run([sys.executable, "-m", "chulcheo", "hook"], input=given, capture_output=True, cwd=tmp_path, timeout=60)
+    assert (r.returncode, r.stdout, r.stderr) == (0, b"", b"")

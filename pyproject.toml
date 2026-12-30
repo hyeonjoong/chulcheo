@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chulcheo"
-version = "0.1.1"
+version = "0.1.2"
 description = "Checks whether an AI agent opened the sources it cites, and whether the text it saw contains the quote and the numbers."
 readme = "README.md"
 authors = [{ name = "Hyeon-Joong Kim" }]
